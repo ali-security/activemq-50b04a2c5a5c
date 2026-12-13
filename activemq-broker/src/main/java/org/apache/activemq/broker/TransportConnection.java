@@ -99,6 +99,7 @@ import org.apache.activemq.transport.TransmitCallback;
 import org.apache.activemq.transport.Transport;
 import org.apache.activemq.transport.TransportDisposedIOException;
 import org.apache.activemq.util.IntrospectionSupport;
+import org.apache.activemq.util.MarshalledMessageValidator;
 import org.apache.activemq.util.MarshallingSupport;
 import org.apache.activemq.util.NetworkBridgeUtils;
 import org.apache.activemq.util.SubscriptionKey;
@@ -574,6 +575,10 @@ public class TransportConnection implements Connection, Task, CommandVisitor {
 
     @Override
     public Response processMessage(Message messageSend) throws Exception {
+        // Reject messages with marshalled properties or a body (inflated when compressed) that
+        // declare sizes larger than the data they contain, or a compressed body that inflates
+        // past the allowed size, before anything in the broker tries to unmarshal them
+        MarshalledMessageValidator.validate(messageSend);
         ProducerId producerId = messageSend.getProducerId();
         ProducerBrokerExchange producerExchange = getProducerBrokerExchange(producerId);
         if (producerExchange.canDispatch(messageSend)) {
