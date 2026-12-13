@@ -37,6 +37,8 @@ import org.apache.activemq.transport.Transport;
 import org.apache.activemq.transport.discovery.DiscoveryAgent;
 import org.apache.activemq.util.FactoryFinder;
 import org.apache.activemq.util.FactoryFinder.ObjectFactory;
+import org.apache.activemq.util.TypedFactoryFinder;
+import org.apache.activemq.util.TypedFactoryFinder.TypedObjectFactory;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleActivator;
 import org.osgi.framework.BundleContext;
@@ -53,7 +55,7 @@ import org.slf4j.LoggerFactory;
  * to the OSGi environment.
  *
  */
-public class Activator implements BundleActivator, SynchronousBundleListener, ObjectFactory {
+public class Activator implements BundleActivator, SynchronousBundleListener, ObjectFactory, TypedObjectFactory {
 
     private static final Logger LOG = LoggerFactory.getLogger(Activator.class);
 
@@ -172,6 +174,18 @@ public class Activator implements BundleActivator, SynchronousBundleListener, Ob
 
     @Override
     public Object create(String path) throws IllegalAccessException, InstantiationException, IOException, ClassNotFoundException {
+        return create(path, Object.class);
+    }
+
+    @Override
+    public <T> T create(String path, Class<T> requiredType)
+            throws IllegalAccessException, InstantiationException, IOException, ClassNotFoundException {
+        // The path is the FactoryFinder configured directory plus the provided key, do not
+        // allow relative ".." segments to escape that directory
+        if (containsParentSegment(path)) {
+            throw new InstantiationException("Provided key escapes the FactoryFinder configured directory");
+        }
+
         Class<?> clazz = serviceCache.get(path);
         if (clazz == null) {
             StringBuffer warnings = new StringBuffer();
@@ -198,6 +212,10 @@ public class Activator implements BundleActivator, SynchronousBundleListener, Ob
                     continue;
                 }
 
+                // no reason to cache if invalid so validate before caching
+                // the class inside of serviceCache
+                TypedFactoryFinder.validateClass(clazz, requiredType);
+
                 // Yay.. the class was found.  Now cache it.
                 serviceCache.put(path, clazz);
                 wrapper.cachedServices.add(path);
@@ -213,8 +231,15 @@ public class Activator implements BundleActivator, SynchronousBundleListener, Ob
                 }
                 throw new IOException(msg);
             }
+        } else {
+            // Validate again (even for previously cached classes) in case
+            // a path is re-used with a different requiredType.
+            // This object factory is shared by all factory finder instances, so it would be
+            // possible (although probably a mistake) to use the same
+            // path again with a different requiredType in a different FactoryFinder
+            TypedFactoryFinder.validateClass(clazz, requiredType);
         }
-        return clazz.newInstance();
+        return requiredType.cast(clazz.newInstance());
     }
 
     // ================================================================
@@ -223,6 +248,16 @@ public class Activator implements BundleActivator, SynchronousBundleListener, Ob
 
     private void debug(Object msg) {
         LOG.debug(msg.toString());
+    }
+
+    private static boolean containsParentSegment(String path) {
+        // Check segments separated by forward and backslash
+        for (String segment : path.split("[/\\\\]")) {
+            if ("..".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Properties loadProperties(URL resource) throws IOException {

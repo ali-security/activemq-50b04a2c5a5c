@@ -32,12 +32,14 @@ import org.apache.activemq.broker.TransportConnector;
 import org.apache.activemq.transport.MarshallingTransportFilter;
 import org.apache.activemq.transport.Transport;
 import org.apache.activemq.transport.TransportFactory;
+import org.apache.activemq.transport.TransportFactorySupport;
 import org.apache.activemq.transport.TransportServer;
 import org.apache.activemq.util.IOExceptionSupport;
 import org.apache.activemq.util.IntrospectionSupport;
 import org.apache.activemq.util.ServiceSupport;
 import org.apache.activemq.util.URISupport;
 import org.apache.activemq.util.URISupport.CompositeData;
+import org.apache.activemq.wireformat.WireFormatFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -160,6 +162,13 @@ public class VMTransportFactory extends TransportFactory {
             throw new IllegalArgumentException("Invalid connect parameters: " + options);
         }
         return transport;
+    }
+
+    @Override
+    protected WireFormatFactory createWireFormatFactory(Map<String, String> options) throws IOException {
+        // validate the wireFormat option before it is used to look up the WireFormatFactory
+        TransportFactorySupport.validateWireFormatOption(options);
+        return super.createWireFormatFactory(options);
     }
 
    private static String extractHost(URI location) {

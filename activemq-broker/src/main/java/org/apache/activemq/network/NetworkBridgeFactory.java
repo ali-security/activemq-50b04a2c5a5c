@@ -24,6 +24,7 @@ import java.util.Set;
 
 import org.apache.activemq.transport.Transport;
 import org.apache.activemq.transport.TransportFactory;
+import org.apache.activemq.transport.TransportFactorySupport;
 import org.apache.activemq.util.URISupport;
 
 /**
@@ -85,6 +86,7 @@ public final class NetworkBridgeFactory implements BridgeFactory {
         map.put("async", String.valueOf(async));
         map.put("create", "false"); // we don't want a vm connect during shutdown to trigger a broker create
         uri = URISupport.createURIWithQuery(uri, URISupport.createQueryString(map));
+        TransportFactorySupport.validateFactoryKeys(uri);
         return TransportFactory.connect(uri);
     }
 

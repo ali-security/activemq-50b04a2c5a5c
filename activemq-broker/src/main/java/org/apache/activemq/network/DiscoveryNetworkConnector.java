@@ -31,6 +31,7 @@ import org.apache.activemq.broker.SslContext;
 import org.apache.activemq.command.DiscoveryEvent;
 import org.apache.activemq.transport.Transport;
 import org.apache.activemq.transport.TransportFactory;
+import org.apache.activemq.transport.TransportFactorySupport;
 import org.apache.activemq.transport.discovery.DiscoveryAgent;
 import org.apache.activemq.transport.discovery.DiscoveryAgentFactory;
 import org.apache.activemq.transport.discovery.DiscoveryListener;
@@ -129,6 +130,8 @@ public class DiscoveryNetworkConnector extends NetworkConnector implements Disco
                     SslContext.setCurrentSslContext(getBrokerService().getSslContext());
                 }
                 try {
+                    // the discovered URI is not trusted, validate its factory keys before they are looked up
+                    TransportFactorySupport.validateFactoryKeys(connectUri);
                     remoteTransport = TransportFactory.connect(connectUri);
                 } catch (Exception e) {
                     LOG.warn("Could not connect to remote URI: {}: {}", connectUri, e.getMessage());
