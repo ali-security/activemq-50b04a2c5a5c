@@ -17,12 +17,19 @@
 package org.apache.activemq.security;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.fail;
 
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Function;
+import javax.security.auth.Subject;
+import org.apache.activemq.broker.Broker;
+import org.apache.activemq.broker.BrokerPlugin;
 import org.apache.activemq.broker.BrokerService;
+import org.apache.activemq.broker.ConnectionContext;
 import org.apache.activemq.broker.EmptyBroker;
 import org.apache.activemq.broker.region.RegionBroker;
 import org.apache.activemq.command.ActiveMQDestination;
@@ -30,6 +37,7 @@ import org.apache.activemq.command.ActiveMQQueue;
 import org.apache.activemq.command.ActiveMQTempQueue;
 import org.apache.activemq.command.ActiveMQTempTopic;
 import org.apache.activemq.command.ActiveMQTopic;
+import org.apache.activemq.command.DestinationInfo;
 import org.apache.activemq.filter.DestinationMap;
 import org.apache.activemq.jaas.GroupPrincipal;
 import org.apache.activemq.jaas.UserPrincipal;
@@ -73,7 +81,65 @@ public class AuthorizationBrokerTest {
         testTempAcls(broker::getWriteACLs);
         testAclsMixed(broker::getWriteACLs);
     }
-    
+
+    @Test
+    public void testRemoveExistingDestinationRequiresAdmin() throws Exception {
+        BrokerService brokerService = new BrokerService();
+        brokerService.setPersistent(false);
+        brokerService.setUseJmx(false);
+        brokerService.setAdvisorySupport(false);
+        brokerService.setSchedulerSupport(false);
+        brokerService.setPlugins(new BrokerPlugin[] {new AuthorizationPlugin(createAuthorizationMap())});
+        brokerService.start();
+        brokerService.waitUntilStarted();
+        try {
+            final Broker brokerChain = brokerService.getBroker();
+            final ConnectionContext user1Context = createUserContext(brokerService, USER1);
+            final ConnectionContext user2Context = createUserContext(brokerService, USER2);
+
+            for (ActiveMQDestination dest : Arrays.<ActiveMQDestination>asList(q("USER2.dest.1"), t("USER2.dest.1"))) {
+                // destination already exists (created by the broker itself)
+                brokerService.getDestination(dest);
+                assertNotNull(brokerChain.getDestinationMap(dest).get(dest));
+
+                // USER1 has no admin rights on USER2.> so must not be able to remove it
+                try {
+                    brokerChain.removeDestination(user1Context, dest, 0);
+                    fail("USER1 must not be able to remove existing destination " + dest);
+                } catch (SecurityException expected) {
+                }
+                try {
+                    brokerChain.removeDestinationInfo(user1Context,
+                            new DestinationInfo(null, DestinationInfo.REMOVE_OPERATION_TYPE, dest));
+                    fail("USER1 must not be able to remove existing destination " + dest);
+                } catch (SecurityException expected) {
+                }
+                assertNotNull(brokerChain.getDestinationMap(dest).get(dest));
+
+                // Removing a destination that does not exist is a no-op and allowed
+                ActiveMQDestination noExist = dest.isQueue() ? q("USER2.noexist") : t("USER2.noexist");
+                brokerChain.removeDestination(user1Context, noExist, 0);
+                brokerChain.removeDestinationInfo(user1Context,
+                        new DestinationInfo(null, DestinationInfo.REMOVE_OPERATION_TYPE, noExist));
+
+                // USER2 has admin rights on USER2.> so may remove it
+                brokerChain.removeDestination(user2Context, dest, 0);
+                assertNull(brokerChain.getDestinationMap(dest).get(dest));
+            }
+        } finally {
+            brokerService.stop();
+            brokerService.waitUntilStopped();
+        }
+    }
+
+    private static ConnectionContext createUserContext(BrokerService brokerService, UserPrincipal user) throws Exception {
+        Subject subject = new Subject();
+        subject.getPrincipals().add(user);
+        ConnectionContext context = brokerService.getAdminConnectionContext().copy();
+        context.setSecurityContext(new JaasAuthenticationBroker.JaasSecurityContext(user.getName(), subject));
+        return context;
+    }
+
     private void testAcls(Function<ActiveMQDestination, Set<?>> acls) throws Exception {
         // Each user has access to their own dest
         assertEquals(setOf(ADMINS, USER1), acls.apply(q("USER1.dest.1")));
