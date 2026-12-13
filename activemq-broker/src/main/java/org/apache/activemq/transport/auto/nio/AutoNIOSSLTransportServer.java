@@ -19,6 +19,7 @@ import org.apache.activemq.broker.TransportConnector;
 import org.apache.activemq.transport.Transport;
 import org.apache.activemq.transport.auto.AutoTcpTransportServer;
 import org.apache.activemq.transport.nio.AutoInitNioSSLTransport;
+import org.apache.activemq.transport.nio.BrokerNIOSSLTransport;
 import org.apache.activemq.transport.nio.NIOSSLTransport;
 import org.apache.activemq.transport.tcp.TcpTransport;
 import org.apache.activemq.transport.tcp.TcpTransport.InitBuffer;
@@ -62,7 +63,7 @@ public class AutoNIOSSLTransportServer extends AutoTcpTransportServer {
 
     protected Transport createTransport(Socket socket, WireFormat format, SSLEngine engine,
             InitBuffer initBuffer, ByteBuffer inputBuffer, TcpTransportFactory detectedFactory) throws IOException {
-        NIOSSLTransport transport = new NIOSSLTransport(format, socket, engine, initBuffer, inputBuffer);
+        NIOSSLTransport transport = new BrokerNIOSSLTransport(format, socket, engine, initBuffer, inputBuffer);
         if (context != null) {
             transport.setSslContext(context);
         }
