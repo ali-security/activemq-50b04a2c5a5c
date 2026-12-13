@@ -1,0 +1,108 @@
+name: seal-build
+
+# ActiveMQ upstream has no GitHub Actions CI (it builds on ASF Jenkins, see
+# Jenkinsfile: JDK 1.8 + Maven 3, `mvn clean install` then `mvn test`). This
+# workflow mirrors that toolchain for the activemq-broker artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Surefire -Dtest selector; empty runs the full suite"
+        required: false
+        default: ""
+
+jobs:
+  broker:
+    name: activemq-broker build + module tests (JDK 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+          cache: maven
+      - name: Build activemq-broker and its reactor dependencies, running their tests
+        run: |
+          java -version
+          mvn -version
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            mvn -B -e -fae package -pl activemq-broker -am \
+              -Dtest='${{ inputs.test-filter }}' -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false
+          else
+            mvn -B -e -fae package -pl activemq-broker -am
+          fi
+      - name: Print failing test output
+        if: failure()
+        run: |
+          for f in $(grep -l -E '<(failure|error)' */target/surefire-reports/TEST-*.xml 2>/dev/null); do
+            echo "=== $f"; tail -c 6000 "$f"
+          done
+      - name: Test summary and skip report
+        if: always()
+        run: python3 .github/workflows/seal-test-report.py activemq-openwire-generator activemq-client activemq-openwire-legacy activemq-jaas activemq-broker
+      - uses: actions/upload-artifact@v4
+        with:
+          name: activemq-broker-jars
+          path: |
+            activemq-broker/target/activemq-broker-5.16.6.jar
+            activemq-broker/target/activemq-broker-5.16.6-tests.jar
+          if-no-files-found: error
+
+  module-tests:
+    # The full activemq-unit-tests suite runs ~10h on ASF Jenkins (see the
+    # Jenkinsfile timeout), far beyond a CI job budget, so each leg runs the
+    # existing test classes covering the source paths the CVE patches touch.
+    # A non-empty test-filter input replaces the per-leg selection.
+    name: ${{ matrix.module }} patched-path tests (JDK 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: activemq-unit-tests
+            tests: "JmxCreateNCTest,BrokerServiceTest,DurableSyncNetworkBridgeTest,JmsTempDestinationTest,RequestReplyNoAdvisoryNetworkTest,SimpleSecurityBrokerSystemTest,XARecoveryBrokerTest,AutoNIOSslTransportBrokerTest,AutoSslTransportBrokerTest,NIOSSLBasicTest,NIOSSLTransportBrokerTest,SslTransportBrokerTest,MBeanTest,AdvisoryTests,SecureDLQTest,ActiveMQMapMessageTest,ActiveMQMessageTest,ActiveMQObjectMessageTest,ActiveMQStreamMessageTest,ActiveMQTextMessageTest,AuthorizationMapTest,SimpleAuthorizationMapTest,LDAPAuthorizationMapTest,LDAPSecurityTest,LDAPAuthenticationTest,CachedLDAPAuthorizationModuleTest,CachedLDAPAuthorizationModuleLegacyTest,CachedLDAPSecurityTest,CachedLDAPSecurityLegacyTest,XBeanSecurityTest,XBeanSecurityWithGuestTest,XBeanSecurityWithGuestNoCredentialsOnlyTest,JDBCPersistenceAdapterTest"
+          - module: activemq-stomp
+            tests: "StompTest,StompSslTest,StompNIOSSLTest,StompSslAuthTest,StompAutoSslTest,StompAutoNioSslTest"
+          - module: activemq-mqtt
+            tests: "MQTTTest,MQTTNIOSSLTest,MQTTAuthTest,MQTTAutoNioSslTest"
+          - module: activemq-amqp
+            tests: "JMSClientSslTest,JMSClientNioPlusSslTest,JMSInteroperabilityTest,JMSClientAutoNioPlusSslTest"
+          - module: activemq-web
+            tests: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+          cache: maven
+      - name: Build ${{ matrix.module }} reactor dependencies (no tests)
+        # install:install puts the freshly built modules in ~/.m2 for the
+        # separate test invocation below without running the verify phase.
+        run: mvn -B -e package install:install -DskipTests -pl ${{ matrix.module }} -am
+      - name: Run ${{ matrix.module }} tests
+        env:
+          SEL: ${{ inputs.test-filter || matrix.tests }}
+        run: |
+          if [ -n "$SEL" ]; then
+            echo "Running selected tests: $SEL"
+            mvn -B -e test -pl ${{ matrix.module }} \
+              -Dtest="$SEL" -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false
+          else
+            mvn -B -e test -pl ${{ matrix.module }}
+          fi
+      - name: Print failing test output
+        if: failure()
+        run: |
+          for f in $(grep -l -E '<(failure|error)' ${{ matrix.module }}/target/surefire-reports/TEST-*.xml 2>/dev/null); do
+            echo "=== $f"; tail -c 6000 "$f"
+          done
+      - name: Test summary and skip report
+        if: always()
+        run: python3 .github/workflows/seal-test-report.py ${{ matrix.module }}
+      - name: Drop locally built ActiveMQ artifacts from the Maven cache
+        if: always()
+        run: rm -rf ~/.m2/repository/org/apache/activemq/*/5.16.6
